@@ -11,6 +11,8 @@ export async function GET(): Promise<Response> {
   const out: any = {
     authHealth: await probe(SB + '/auth/v1/health', { headers: h }),
     restRoot: await probe(SB + '/rest/v1/', { headers: h }),
+    logs: await probe(SB + '/rest/v1/workout_logs?select=id&limit=1', { headers: h }),
+    profiles: await probe(SB + '/rest/v1/profiles?select=id&limit=1', { headers: h }),
     authSettings: await probe(SB + '/auth/v1/settings', { headers: h }),
   };
   const gk = process.env.GEMINI_API_KEY;
