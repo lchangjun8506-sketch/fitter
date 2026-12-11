@@ -13,6 +13,14 @@ import { LoginButtons } from './LoginPanel';
 type Phase = 'wait' | 'intro' | 'signin' | 'leaving' | 'open';
 
 const KEY = 'fitter.splashShown';
+const GUEST = 'fitter.guest'; // 임시: 로그인 없이 이 기기에 기록
+const isGuest = () => {
+  try {
+    return localStorage.getItem(GUEST) === '1';
+  } catch {
+    return false;
+  }
+};
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const seenThisSession = () => {
   try {
@@ -28,7 +36,27 @@ export default function Gate({ onOpenChange }: { onOpenChange: (open: boolean) =
   const [phase, setPhase] = useState<Phase>(() => (seenThisSession() ? 'intro' : 'wait'));
   const [introDone, setIntroDone] = useState(() => seenThisSession());
   const [instant, setInstant] = useState(() => seenThisSession()); // 애니메이션 없이 바로 배치
-  const allowed = !enabled || !!session;
+  const [guest, setGuest] = useState(isGuest);
+  const allowed = !enabled || !!session || guest;
+  // 로그인하면 임시 모드 해제 (다음 로그아웃 때 다시 로그인 화면)
+  useEffect(() => {
+    if (session && guest) {
+      try {
+        localStorage.removeItem(GUEST);
+      } catch {
+        /* noop */
+      }
+      setGuest(false);
+    }
+  }, [session, guest]);
+  const startGuest = () => {
+    try {
+      localStorage.setItem(GUEST, '1');
+    } catch {
+      /* noop */
+    }
+    setGuest(true);
+  };
   const wasOpen = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   const auth = useRef<HTMLElement>(null);
@@ -124,6 +152,9 @@ export default function Gate({ onOpenChange }: { onOpenChange: (open: boolean) =
         </div>
         <LoginButtons />
         <p className="text-center text-[12px] text-[#5F6B71]">운동 기록은 계정에 저장돼요</p>
+        <button type="button" onClick={startGuest} className="tap mx-auto block text-[14px] font-medium text-[#5F6B71] underline underline-offset-4">
+          로그인 없이 기록하기 (이 기기에 저장)
+        </button>
       </section>
     </div>
   );
