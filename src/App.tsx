@@ -195,6 +195,7 @@ export default function App() {
         <div className={tab === 'log' ? '' : 'hidden'}>
           <TodayPanel
             logs={w.logs}
+            loading={w.loading}
             custom={w.custom}
             inbody={inbody.records}
             onOpen={openExercise}

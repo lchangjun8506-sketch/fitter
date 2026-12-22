@@ -1,6 +1,6 @@
 /**
  * 오늘의 추천 루틴 (무료 · 휴대폰 안에서 계산)
- * 1) 분할: 가장 오래 쉰 부위
+ * 1) 분할: 사용자가 고른 부위 (고르는 화면에서 가장 오래 쉰 부위를 표시)
  * 2) 종목: 그 부위에서 최근 자주 한 종목 (부족하면 기본 종목으로 채움)
  * 3) 목표: 지난 기록 + 점진적 과부하 규칙
  */
@@ -52,26 +52,38 @@ function target(history: WorkoutLog[]): { sets: WorkoutSet[]; note: string } {
   return { sets: Array.from({ length: n }, () => ({ weight: w, reps: next })), note: `지난번 ${w}kg × ${r}회 → 같은 무게 ${next}회 목표` };
 }
 
-export function recommendToday(logs: WorkoutLog[], customByRoutine: Partial<Record<Routine, string[]>> = {}): Recommendation {
-  const today = todayStr();
+const lastDay = (logs: WorkoutLog[], r: Routine) => logs.find((l) => l.routine === r)?.date ?? null;
 
-  // 1) 분할 고르기: 마지막으로 한 날이 가장 오래된 부위 (한 번도 안 했으면 최우선)
-  const lastDay = (r: Routine) => logs.find((l) => l.routine === r)?.date ?? null;
+/** 그 부위를 마지막으로 한 지 며칠 (기록 없으면 null) */
+export function restDays(logs: WorkoutLog[], r: Routine): number | null {
+  const d = lastDay(logs, r);
+  return d ? daysBetween(d, todayStr()) : null;
+}
+
+/** 마지막으로 한 날이 가장 오래된 부위 (한 번도 안 했으면 최우선, 오늘 이미 한 부위는 뒤로) */
+export function suggestRoutine(logs: WorkoutLog[]): Routine {
+  const today = todayStr();
   const ranked = [...ROUTINES].sort((a, b) => {
-    const da = lastDay(a), db = lastDay(b);
+    const da = lastDay(logs, a), db = lastDay(logs, b);
     if (da === db) return 0;
     if (!da) return -1;
     if (!db) return 1;
     return da.localeCompare(db);
   });
-  // 오늘 이미 한 부위는 뒤로
-  const routine = ranked.find((r) => lastDay(r) !== today) ?? ranked[0];
-  const ld = lastDay(routine);
+  return ranked.find((r) => lastDay(logs, r) !== today) ?? ranked[0];
+}
+
+/** 고른 부위의 오늘 루틴 */
+export function recommendFor(routine: Routine, logs: WorkoutLog[], customByRoutine: Partial<Record<Routine, string[]>> = {}): Recommendation {
+  // 1) 이유 한 줄
+  const rest = restDays(logs, routine);
   const reason = !logs.length
     ? '첫 운동이에요. 가볍게 무게를 찾아보세요.'
-    : !ld
-      ? `${routine}은(는) 아직 기록이 없어요.`
-      : `${routine}을(를) ${daysBetween(ld, today)}일째 쉬었어요. 가장 오래 쉰 부위예요.`;
+    : rest === null
+      ? '이 부위는 첫 기록이에요. 가볍게 무게를 찾아보세요.'
+      : rest <= 0
+        ? '지난 기록에 맞춰 오늘 목표를 잡았어요.'
+        : `${rest}일 만이에요. 지난 기록에 맞춰 오늘 목표를 잡았어요.`;
 
   // 2) 종목: 최근 60일 그 부위에서 한 횟수 순
   const since = (() => {

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Loader2, Plus, Sparkles } from 'lucide-react';
-import { recommendToday, type Recommendation } from '../lib/recommend';
+import { recommendFor, suggestRoutine, type Recommendation } from '../lib/recommend';
 import { askAiRoutine, type AiPlan } from '../lib/aiRoutine';
 import { setVolume, setsLabel, streakOf } from '../lib/analysis';
 import { useAuth } from '../lib/auth';
 import { todayStr } from '../lib/date';
 import { draftKey, getDraft } from '../lib/drafts';
+import { getPick, savePick } from '../lib/pick';
 import type { InBodyRecord } from '../lib/inbody';
 import type { CustomExercise, Routine, WorkoutLog } from '../lib/types';
 import type { ExerciseTarget } from './ExerciseSheet';
@@ -14,9 +15,11 @@ import { AnatomyPair } from './Anatomy';
 import { PoseTile } from './Pose';
 import { exerciseInfo, mergeMuscles, MUSCLE_LABEL } from '../data/muscles';
 import LoginPanel from './LoginPanel';
+import PartPicker from './PartPicker';
 
 interface Props {
   logs: WorkoutLog[];
+  loading: boolean;
   custom: CustomExercise[];
   inbody: InBodyRecord[];
   onOpen: (t: ExerciseTarget) => void;
@@ -26,8 +29,8 @@ interface Props {
   aiSignal: number;
 }
 
-/** 기록 탭 첫 화면: 오늘 현황 숫자 3개 + 오늘 할 종목 체크리스트 */
-export default function TodayPanel({ logs, custom, inbody, onOpen, onOther, toast, aiSignal }: Props) {
+/** 기록 탭: 부위 고르기 → 오늘 현황 숫자 3개 + 추천 종목 체크리스트 */
+export default function TodayPanel({ logs, loading, custom, inbody, onOpen, onOther, toast, aiSignal }: Props) {
   const { session } = useAuth();
   const [sheet, setSheet] = useState(false);
   const [request, setRequest] = useState('');
@@ -48,14 +51,27 @@ export default function TodayPanel({ logs, custom, inbody, onOpen, onOther, toas
     if (aiSignal !== firstSignal.current) setSheet(true);
   }, [aiSignal]);
 
+  const today = todayStr();
+  const todayLogs = useMemo(() => logs.filter((l) => l.date === today), [logs, today]);
+
+  // 오늘 고른 부위. 고르지 않았어도 오늘 기록이 있으면 그 부위로 이어서
+  const [pick, setPick] = useState(getPick);
+  const [choosing, setChoosing] = useState(false);
+  const chosen: Routine | null = pick?.date === today ? pick.routine : todayLogs[0]?.routine ?? null;
+  const choose = (routine: Routine) => {
+    const p = { date: today, routine };
+    savePick(p);
+    setPick(p);
+    setChoosing(false);
+    window.scrollTo({ top: 0 });
+  };
+
   const base: Recommendation = useMemo(() => {
     const byRoutine: Partial<Record<Routine, string[]>> = {};
     custom.forEach((c) => (byRoutine[c.routine] = [...(byRoutine[c.routine] ?? []), c.exercise]));
-    return recommendToday(logs, byRoutine);
-  }, [logs, custom]);
+    return recommendFor(chosen ?? suggestRoutine(logs), logs, byRoutine);
+  }, [logs, custom, chosen]);
 
-  const today = todayStr();
-  const todayLogs = useMemo(() => logs.filter((l) => l.date === today), [logs, today]);
   // 종목별 오늘 마지막 기록
   const doneMap = useMemo(() => {
     const m = new Map<string, WorkoutLog>();
@@ -76,8 +92,9 @@ export default function TodayPanel({ logs, custom, inbody, onOpen, onOther, toas
     setBusy(true);
     setErr(null);
     try {
-      const p = await askAiRoutine(logs, inbody, base, request);
+      const p = await askAiRoutine(logs, inbody, base, request, chosen);
       setAi(p);
+      choose(p.routine);
       setSheet(false);
       toast('AI 추천 루틴으로 바꿨어요');
     } catch (e) {
@@ -144,6 +161,18 @@ export default function TodayPanel({ logs, custom, inbody, onOpen, onOther, toas
         ))}
       </section>
 
+      {!chosen || choosing ? (
+        <PartPicker
+          logs={logs}
+          loading={loading && !logs.length}
+          current={chosen}
+          onPick={(r) => {
+            if (r !== chosen) setAi(null);
+            choose(r);
+          }}
+        />
+      ) : (
+      <>
       <section aria-label="오늘의 추천 루틴" className="group-card">
         <div className="flex items-center gap-2 pl-4 pr-3 pt-3.5 pb-2">
           <div className="flex-1 min-w-0">
@@ -151,6 +180,7 @@ export default function TodayPanel({ logs, custom, inbody, onOpen, onOther, toas
             <div className="text-[28px] font-extrabold tracking-[-0.02em] leading-tight mt-0.5">{plan.routine}</div>
             <p className="text-[13px] text-sub leading-snug mt-1.5 line-clamp-3">{plan.reason}</p>
             <p className="text-[13px] font-semibold mt-2">{plan.items.length}종목</p>
+            <button onClick={() => setChoosing(true)} className="tap mt-2 h-9 px-3 rounded-full bg-fill text-[13px] font-semibold">부위 바꾸기</button>
           </div>
           <AnatomyPair primary={muscles.primary} secondary={muscles.secondary} height={150} label={`오늘 쓰는 근육: ${muscles.primary.map((m) => MUSCLE_LABEL[m]).join(', ')}`} />
         </div>
@@ -200,8 +230,10 @@ export default function TodayPanel({ logs, custom, inbody, onOpen, onOther, toas
           ))}
         </div>
       </section>
+      </>
+      )}
 
-      {extra.length > 0 && (
+      {chosen && !choosing && extra.length > 0 && (
         <section aria-label="오늘 더 한 종목">
           <h2 className="section-label">오늘 더 한 종목</h2>
           <div className="group-card">
@@ -216,7 +248,7 @@ export default function TodayPanel({ logs, custom, inbody, onOpen, onOther, toas
         onClick={() => onOther(plan.routine)}
         className="tap w-full h-[54px] rounded-[16px] shadow-[inset_0_0_0_1.5px_var(--sep)] text-[16px] font-semibold flex items-center justify-center gap-1.5"
       >
-        <Plus aria-hidden className="w-5 h-5" strokeWidth={2} /> 다른 종목 기록
+        <Plus aria-hidden className="w-5 h-5" strokeWidth={2} /> {!chosen || choosing ? '직접 종목 고르기' : '다른 종목 기록'}
       </button>
 
       <Sheet

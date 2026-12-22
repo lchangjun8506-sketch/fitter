@@ -15,7 +15,7 @@ export interface AiPlan {
 }
 
 /** AI에 보낼 요약: 원본 기록 전체가 아니라 종목별 최근 4회 핵심 수치만 (비용·개인정보 최소화) */
-function summarize(logs: WorkoutLog[], inbody: InBodyRecord[], baseline: Recommendation, request: string) {
+function summarize(logs: WorkoutLog[], inbody: InBodyRecord[], baseline: Recommendation, request: string, chosen: Routine | null) {
   const since = (() => {
     const d = new Date();
     d.setDate(d.getDate() - 45);
@@ -35,6 +35,7 @@ function summarize(logs: WorkoutLog[], inbody: InBodyRecord[], baseline: Recomme
   return {
     today: todayStr(),
     request: request.trim().slice(0, 200) || null,
+    chosen_routine: chosen,
     last_trained_by_routine: lastByRoutine,
     exercises: Object.fromEntries(byEx),
     inbody_latest: pick(inbody[0]) ?? null,
@@ -43,14 +44,14 @@ function summarize(logs: WorkoutLog[], inbody: InBodyRecord[], baseline: Recomme
   };
 }
 
-export async function askAiRoutine(logs: WorkoutLog[], inbody: InBodyRecord[], baseline: Recommendation, request: string): Promise<AiPlan> {
+export async function askAiRoutine(logs: WorkoutLog[], inbody: InBodyRecord[], baseline: Recommendation, request: string, chosen: Routine | null): Promise<AiPlan> {
   if (!supabase) throw new Error('로그인 기능이 설정되지 않았어요');
   const { data } = await supabase.auth.getSession();
   if (!data.session) throw new Error('AI 추천은 로그인 후 쓸 수 있어요');
   const res = await fetch('/api/routine', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${data.session.access_token}` },
-    body: JSON.stringify(summarize(logs, inbody, baseline, request)),
+    body: JSON.stringify(summarize(logs, inbody, baseline, request, chosen)),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error ?? `AI 추천 실패 (${res.status})`);
